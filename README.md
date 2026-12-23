@@ -49,7 +49,7 @@ Chromium forbids injection on protected pages such as `chrome://` URLs and the C
 
 ## Usage
 
-- Results are grouped into **Open**, **Bookmarks**, and **History** sections, in that order. History combines recently closed tabs with matching URLs from the browser's full history without duplicates. A **Search** section appears above them after you type and includes matching Helium settings destinations.
+- Results are grouped into **Open**, **Bookmarks**, and **History** sections, in that order. History combines recently closed tabs with matching URLs from the browser's full history without duplicates: visits to the same page with the same title but a different query show once, and query variants of a bookmarked page without a query are left to its bookmark. A **Search** section appears above them after you type and includes matching Helium settings destinations.
 - **Bookmarks** are read from your browser bookmarks and retain their cached site favicon without an extra star badge. Type **Add to Favorites** or **Remove from Favorites** to update the current page's bookmark. A bookmark already open in any window appears only under **Open**, never under **Bookmarks**, but continues to use its custom bookmark name and gains a right-aligned star indicator.
 - Start typing to filter open tabs, bookmarks, recently closed tabs, and the browser's full URL history. Exact URL host/path components are ranked above partial URL matches—for example, `github.com/tempoxyz/tempo` outranks `github.com/tempoxyz/zones` for `tempo`.
 - The tab from which the command bar was invoked is omitted from **Open**. Type **Pin tab** or **Unpin tab** to change its pinned state. Pinned results use a right-aligned Arc-style pushpin indicator.
@@ -96,7 +96,7 @@ The **Arc-like Helium setup** checklist links directly to Helium's protected sta
 
 The **Command bar color** setting accepts any color and includes Neutral, Purple, Blue, Green, and Orange presets. Neutral black/gray (`#505156`) is the default. The selected color themes the command bar, tab viewer, enhanced split picker, extension settings, and toolbar icon. The manifest icons use the neutral split-search logo as their fallback.
 
-The **Result sections** settings let you reorder **Open tabs**, **Bookmarks**, and **Recently closed**, so favorites can appear before open tabs. You can also independently show or hide **Bookmarks** and **Recently closed**. Bookmarks can include all bookmark folders or a selected set of folders; selecting a parent folder selects its current descendants.
+The **Result sections** settings let you reorder **Open tabs**, **Bookmarks**, and **Recently closed**, so favorites can appear before open tabs. You can also independently show or hide **Bookmarks** and **Recently closed**. Bookmarks can include all bookmark folders or a selected set of folders; selecting a parent folder selects its current descendants, and unselecting a subfolder leaves its bookmarks out. Subfolders created later must be selected separately.
 
 The optional **Silently close duplicate tabs** setting cleans up duplicate tabs across all windows whenever an extension shortcut is used. Matching is exact and includes the complete query string and fragment. The focused tab is preserved; for unrelated duplicate groups, pinned, active, and most recently accessed tabs are preferred in that order.
 

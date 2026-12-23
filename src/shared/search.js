@@ -645,8 +645,9 @@ export function attachBookmarkMetadata(tabs, bookmarks) {
 }
 
 /**
- * Returns the bookmarks inside any of `selectedFolderIds` (at any depth), or
- * all of them when no folder selection is configured.
+ * Returns the bookmarks whose own folder is one of `selectedFolderIds`, or all
+ * of them when no folder selection is configured. Subfolders count only when
+ * selected themselves.
  * @template {Partial<Pick<Bookmark, "folderIds">>} T
  * @param {readonly T[]} bookmarks
  * @param {readonly string[] | null} [selectedFolderIds] null means no selection.
@@ -655,11 +656,10 @@ export function attachBookmarkMetadata(tabs, bookmarks) {
 export function bookmarksInFolders(bookmarks, selectedFolderIds = null) {
   if (!Array.isArray(selectedFolderIds)) return bookmarks || [];
   const selectedFolders = new Set(selectedFolderIds);
-  return (bookmarks || []).filter((bookmark) =>
-    (bookmark.folderIds ?? []).some((folderId) =>
-      selectedFolders.has(folderId)
-    )
-  );
+  return (bookmarks || []).filter((bookmark) => {
+    const parentFolderId = bookmark.folderIds?.at(-1);
+    return parentFolderId !== undefined && selectedFolders.has(parentFolderId);
+  });
 }
 
 /**
@@ -774,33 +774,70 @@ export function sessionToItem(session) {
 }
 
 /**
- * Returns up to `limit` history entries matching `query`, one per URL
- * identity, skipping `excludedUrls` and browser-chrome pages; best match
- * first, then most typed, most visited and most recent. None for a blank query.
+ * Returns the page `value` addresses without its query and fragment
+ * (scheme, host and path), or null when it is not a valid URL.
+ * @param {string} value
+ * @returns {string | null}
+ */
+function urlPathKey(value) {
+  try {
+    const url = new URL(value);
+    return `${url.protocol}//${url.host}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns up to `limit` history entries matching `query`, skipping
+ * browser-chrome pages, pages in `excludedUrls` (exact URL ignoring the
+ * fragment), pages in `bookmarkUrls`, and any query variant of a bookmarked
+ * page whose bookmark has no query; best match first, then most typed, most
+ * visited and most recent. None for a blank query.
+ *
+ * Entries sharing a URL, or sharing a page and title but differing in query
+ * (an app's view state), collapse to the first one, so `historyItems` should
+ * be most recent first, as `chrome.history.search` returns them.
  * @param {readonly Pick<chrome.history.HistoryItem, "title" | "url" | "lastVisitTime" | "visitCount" | "typedCount">[]} historyItems
  * @param {string} query
- * @param {readonly string[]} [excludedUrls]
+ * @param {{ excludedUrls?: readonly string[], bookmarkUrls?: readonly string[] }} [represented]
+ *   Pages the command bar already shows elsewhere.
  * @param {number} [limit]
  * @returns {HistoryResult[]}
  */
-export function filterHistory(historyItems, query, excludedUrls = [], limit = 50) {
+export function filterHistory(historyItems, query, { excludedUrls = [], bookmarkUrls = [] } = {}, limit = 50) {
   const normalizedQuery = normalize(query);
   if (!normalizedQuery) return [];
 
-  const excluded = new Set((excludedUrls || []).map(bookmarkUrlKey).filter(Boolean));
+  const excluded = new Set([...excludedUrls, ...bookmarkUrls].map(bookmarkUrlKey).filter(Boolean));
+  /** @type {Set<string>} */
+  const bookmarkedPages = new Set();
+  for (const bookmarkUrl of bookmarkUrls) {
+    const pageKey = urlPathKey(bookmarkUrl);
+    // A bookmark with a query names one view of its page, not every view.
+    if (pageKey && !new URL(bookmarkUrl).search) bookmarkedPages.add(pageKey);
+  }
   const seen = new Set();
+  const seenPageTitles = new Set();
   /** @type {{ item: HistoryResult, score: number }[]} */
   const scored = [];
   for (const historyItem of historyItems || []) {
     const url = historyItem.url;
     const key = bookmarkUrlKey(url || "");
     if (!url || !key || excluded.has(key) || seen.has(key) || isIgnoredRecentlyClosedTab(historyItem)) continue;
+    const pageKey = urlPathKey(url);
+    if (pageKey && bookmarkedPages.has(pageKey)) continue;
+    const title = cleanTabTitle(historyItem);
+    const normalizedTitle = normalize(title);
+    const pageTitleKey = pageKey && normalizedTitle ? `${pageKey}\n${normalizedTitle}` : null;
+    if (pageTitleKey && seenPageTitles.has(pageTitleKey)) continue;
     seen.add(key);
+    if (pageTitleKey) seenPageTitles.add(pageTitleKey);
     const score = scoreTab(historyItem, normalizedQuery);
     if (score === null) continue;
     scored.push({
       item: {
-        title: cleanTabTitle(historyItem) || url,
+        title: title || url,
         url,
         lastVisitTime: historyItem.lastVisitTime || 0,
         visitCount: historyItem.visitCount || 0,
