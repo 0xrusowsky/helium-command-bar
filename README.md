@@ -22,7 +22,7 @@ A small Manifest V3 extension that gives Helium an Arc-like, keyboard-driven com
 2. Enable **Developer mode**.
 3. Choose **Load unpacked** and select this directory.
 4. The extension command bridge is **Command + Shift + Space** on macOS or **Ctrl + Shift + Space** elsewhere. Keep the Helium shortcut assignment that is already working in your setup.
-5. Reload the extension after installation and confirm **Move the current preview tab into the main Helium window** is assigned **Command + Control + O** at `helium://extensions/shortcuts`. It now uses one of Chromium's four suggested-shortcut slots. The previous tab-block command remains available, but may need its existing shortcut re-confirmed manually if Chromium does not retain it. Hammerspoon uses the promotion command as the internal bridge for **Command + O** in Little Helium previews.
+5. Reload the extension after installation and confirm **Move the current preview tab into the main Helium window** is assigned **Command + Control + O** at `helium://extensions/shortcuts`. Hammerspoon uses the promotion command as the bridge for **Command + O** in Little Helium previews.
 
 ## Keyboard navigation and Karabiner-Elements
 
@@ -41,15 +41,9 @@ The current macOS setup keeps Helium-specific keyboard translations in Hammerspo
 
 The extension's command assignments remain configurable at `helium://extensions/shortcuts`; existing custom assignments are not overwritten automatically. The repository still includes optional Karabiner-Elements support in [`integrations/karabiner-core.json`](integrations/karabiner-core.json) for users who prefer Karabiner instead of Hammerspoon. Do not enable both sets of Helium-specific translations at the same time. Karabiner remains available for unrelated device or keyboard-layout remapping.
 
-### Migrating from Split Block Navigation
-
-Disable the standalone **Split Block Navigation** extension before using the unified extension; otherwise it may continue to own the same navigation shortcuts.
-
 ## Important limitation
 
 Chromium does not expose its built-in **Search Tabs** bubble to extensions, so an extension cannot add an action to or replace that native UI directly. This extension is a separate command bar that can be bound to a nearby shortcut and used instead.
-
-The command bar is injected in an isolated JavaScript world and rendered inside a closed Shadow DOM on normal web pages. No extension page is exposed as a web-accessible resource.
 
 Chromium forbids injection on protected pages such as `chrome://` URLs and the Chrome Web Store. On those pages, the extension falls back to the original browser-anchored popup—never a separate OS window. Chromium does not permit extensions to place a centered overlay over browser-owned pages.
 
@@ -69,14 +63,14 @@ Chromium forbids injection on protected pages such as `chrome://` URLs and the C
 - Press **Enter** to use that first option, or **Down** to choose a matching open/recently closed tab.
 - Press **Command/Ctrl + Enter** to open the input directly regardless of the current selection; this shortcut is shown on the open/search option.
 - Press **Command/Ctrl + Backspace** to close the selected tab.
-- The **Move the current preview tab into the main Helium window** command uses `chrome.tabs.move` to preserve the live page when the Little Helium preview receives **Command + O**.
+- The **Move the current preview tab into the main Helium window** command moves the tab itself, preserving the live page, when the Little Helium preview receives **Command + O**.
 - Type **Settings** to open `helium://settings`, **Keyboard shortcuts** (or **hotkeys**) to open `helium://settings/system/shortcuts`, **Extensions** (also **add-ons** or **plugins**) to open `helium://extensions`, or **Manage bookmarks** to open `helium://bookmarks`. Press **Right Arrow** on **Extensions** to reveal the Helium Command Bar settings, then **Left Arrow** to collapse it.
 - At browser startup, and otherwise at most once per day when using any extension shortcut, the extension checks whether its unpacked files contain a newer manifest version. When they do, **Update extension** appears as the command bar's first option and reloads the extension—the same action as the reload button on `helium://extensions`.
 - Open extension settings, browser Settings, Keyboard shortcuts, Extensions, and bookmark-manager tabs are omitted from the regular **Open** section. Their command-bar destinations focus an existing tab instead of opening a duplicate.
 
 Bare domains such as `example.com`, localhost URLs, IP addresses, and explicit `http://` or `https://` URLs are opened directly. Other text is sent to the browser's default search provider.
 
-Split-tab detection uses Chromium's `tabs.Tab.splitViewId` API, available in Chromium 140 and newer. The rest of the extension continues to work on older Chromium versions, where split panes appear as ordinary tabs.
+Split-tab detection requires Chromium 140 or newer. The rest of the extension continues to work on older Chromium versions, where split panes appear as ordinary tabs.
 
 ## Enhanced new split picker
 
@@ -100,7 +94,7 @@ Open the extension's **Options** page by right-clicking its toolbar icon, or fro
 
 The **Arc-like Helium setup** checklist links directly to Helium's protected startup and appearance settings. It guides users through restoring their workspace and enabling frameless mode with the vertical sidebar. The extension cannot inspect or change those browser-owned preferences, so completion marks are user-confirmed and stored in extension sync storage.
 
-The **Command bar color** setting accepts any color and includes Neutral, Purple, Blue, Green, and Orange presets. Neutral black/gray (`#505156`) is the default. The selected color themes the command bar, tab viewer, enhanced split picker, extension settings, and toolbar icon. The manifest icons use the redesigned neutral split-search logo as their stable fallback.
+The **Command bar color** setting accepts any color and includes Neutral, Purple, Blue, Green, and Orange presets. Neutral black/gray (`#505156`) is the default. The selected color themes the command bar, tab viewer, enhanced split picker, extension settings, and toolbar icon. The manifest icons use the neutral split-search logo as their fallback.
 
 The **Result sections** settings let you reorder **Open tabs**, **Bookmarks**, and **Recently closed**, so favorites can appear before open tabs. You can also independently show or hide **Bookmarks** and **Recently closed**. Bookmarks can include all bookmark folders or a selected set of folders; selecting a parent folder selects its current descendants.
 
@@ -121,13 +115,17 @@ The optional **Highlight the focused split pane** setting adds a persistent bold
 
 There is no build step. Edit the files and click the extension's reload button on `chrome://extensions`.
 
-Run the pure search/URL tests with:
+Runtime code lives in `src/`: `background/` (service worker), `content/` (scripts injected into pages), `pages/` (popup, options, and split-picker pages), and `shared/` (modules used by several of them). Tests live in `test/`.
+
+Install the development dependencies, then run the tests and the JSDoc type check:
 
 ```sh
+npm install
 npm test
+npm run typecheck
 ```
 
-Build a tested Chrome Web Store ZIP with:
+Build a type-checked and tested Chrome Web Store ZIP with:
 
 ```sh
 npm run package

@@ -14,44 +14,21 @@ fi
 
 FILES=(
   manifest.json
-  background.js
-  icon.js
-  inactive-blur.js
-  navigation.js
-  options.css
-  options.html
-  options.js
-  overlay.js
-  popup.css
-  popup.html
-  popup.js
-  search.js
-  split-navigation.js
-  split-picker.css
-  split-picker.html
-  split-picker.js
-  tab-viewer.js
-  theme.js
-  update.js
+  src
   icons/icon-16.png
   icons/icon-32.png
   icons/icon-48.png
   icons/icon-128.png
 )
 
-for file in "${FILES[@]}"; do
-  if [[ ! -f "$file" ]]; then
-    echo "Required package file is missing: $file" >&2
-    exit 1
-  fi
-done
+npm run typecheck
 
 npm test
 
 mkdir -p dist
 OUTPUT="dist/helium-command-bar-${MANIFEST_VERSION}.zip"
 rm -f "$OUTPUT"
-zip -X -q "$OUTPUT" "${FILES[@]}"
+zip -X -q -r "$OUTPUT" "${FILES[@]}" -x "*.DS_Store"
 unzip -tq "$OUTPUT" >/dev/null
 
 if ! unzip -Z1 "$OUTPUT" | grep -qx 'manifest.json'; then

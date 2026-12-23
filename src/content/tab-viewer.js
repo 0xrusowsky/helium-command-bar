@@ -1,15 +1,43 @@
 (() => {
-  if (globalThis.__heliumCommandBarTabViewerInstalled) return;
-  globalThis.__heliumCommandBarTabViewerInstalled = true;
+  if ("__heliumCommandBarTabViewerInstalled" in globalThis) return;
+  Object.defineProperty(globalThis, "__heliumCommandBarTabViewerInstalled", {
+    value: true,
+  });
+
+  /** @typedef {import("../shared/tab-viewer-protocol.js").TabViewerTab} TabViewerTab */
+  /** @typedef {import("../shared/tab-viewer-protocol.js").TabViewerShowMessage} TabViewerShowMessage */
+  /** @typedef {import("../shared/tab-viewer-protocol.js").TabViewerCommand} TabViewerCommand */
+  /** @typedef {import("../shared/tab-viewer-protocol.js").TabViewerEvent} TabViewerEvent */
+  /** @typedef {import("../shared/tab-viewer-protocol.js").TabViewerEventBody} TabViewerEventBody */
+
+  /**
+   * The displayed viewer and the session it belongs to.
+   * @typedef {object} OpenViewer
+   * @property {string} sessionId
+   * @property {HTMLDivElement} root
+   * @property {ShadowRoot} shadow
+   * @property {HTMLElement} viewer
+   * @property {HTMLElement} header
+   * @property {HTMLDivElement} list
+   * @property {HTMLButtonElement[]} rows One per item of the last show message.
+   * @property {HTMLButtonElement | undefined} selectedRow
+   * @property {ReturnType<typeof setInterval>} livenessTimer
+   */
 
   const ROOT_ID = `helium-tab-viewer-${chrome.runtime.id}`;
-  let root = null;
-  let shadow = null;
-  let currentSessionId = null;
-  let livenessTimer = null;
-  let releaseCommitTimer = null;
+  /** @type {OpenViewer | null} */
+  let openViewer = null;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let releaseCommitTimer;
   let waitingForShiftRelease = false;
 
+  /**
+   * @template {keyof HTMLElementTagNameMap} K
+   * @param {K} tag
+   * @param {string} [className]
+   * @param {string} [text]
+   * @returns {HTMLElementTagNameMap[K]}
+   */
   function element(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -17,12 +45,13 @@
     return node;
   }
 
+  /** @param {TabViewerTab} tab */
   function favicon(tab) {
     const box = element("span", "favicon-box");
     const fallback = element(
       "span",
       "favicon-fallback",
-      (tab.title || "T").trim().charAt(0).toLocaleUpperCase(),
+      tab.title.trim().charAt(0).toLocaleUpperCase(),
     );
     box.append(fallback);
 
@@ -40,55 +69,56 @@
 
   function cancelPendingReleaseCommit() {
     clearTimeout(releaseCommitTimer);
-    releaseCommitTimer = null;
+    releaseCommitTimer = undefined;
   }
 
   function scheduleReleaseCommit() {
     cancelPendingReleaseCommit();
     releaseCommitTimer = setTimeout(() => {
-      releaseCommitTimer = null;
-      send("helium-tab-viewer:commit");
+      releaseCommitTimer = undefined;
+      send({ type: "helium-tab-viewer:commit" });
     }, 120);
   }
 
   function removeViewer() {
-    clearInterval(livenessTimer);
+    if (openViewer) {
+      clearInterval(openViewer.livenessTimer);
+      openViewer.root.remove();
+      openViewer = null;
+    }
     cancelPendingReleaseCommit();
-    root?.remove();
-    root = null;
-    shadow = null;
-    currentSessionId = null;
-    livenessTimer = null;
     waitingForShiftRelease = false;
   }
 
-  function startLivenessCheck() {
-    if (livenessTimer) return;
-    livenessTimer = setInterval(() => {
-      try {
-        void chrome.runtime.sendMessage({
-          type: "helium-tab-viewer:heartbeat",
-          sessionId: currentSessionId,
-        }).catch(removeViewer);
-      } catch {
-        removeViewer();
-      }
-    }, 15000);
+  /** @param {TabViewerEventBody} body */
+  function send(body) {
+    if (!openViewer) return;
+    /** @type {TabViewerEvent} */
+    const event = { ...body, sessionId: openViewer.sessionId };
+    chrome.runtime.sendMessage(event).catch(() => {
+      // The heartbeat removes the viewer once the extension is unreachable.
+    });
   }
 
-  function send(type, details = {}) {
-    if (!currentSessionId) return;
-    void chrome.runtime.sendMessage({
-      type,
-      sessionId: currentSessionId,
-      ...details,
-    }).catch(() => {});
+  /**
+   * @param {HTMLButtonElement | undefined} row
+   */
+  function selectRow(row) {
+    if (!openViewer || openViewer.selectedRow === row) return;
+    openViewer.selectedRow?.classList.remove("selected");
+    openViewer.selectedRow?.setAttribute("aria-current", "false");
+    row?.classList.add("selected");
+    row?.setAttribute("aria-current", "true");
+    openViewer.selectedRow = row;
   }
 
-  function ensureViewer() {
-    if (root?.isConnected) return;
-
-    root = document.createElement("div");
+  /**
+   * Builds and attaches an empty viewer for `sessionId`.
+   * @param {string} sessionId
+   * @returns {OpenViewer}
+   */
+  function createViewer(sessionId) {
+    const root = element("div");
     root.id = ROOT_ID;
     root.style.cssText = [
       "all: initial !important",
@@ -98,7 +128,7 @@
       "display: block !important",
     ].join(";");
     document.documentElement.append(root);
-    shadow = root.attachShadow({ mode: "closed" });
+    const shadow = root.attachShadow({ mode: "closed" });
 
     const style = element("style");
     style.textContent = `
@@ -255,131 +285,135 @@
 
     const backdrop = element("div", "backdrop");
     backdrop.addEventListener("mousedown", (event) => {
-      if (event.target === backdrop) send("helium-tab-viewer:cancel");
+      if (event.target === backdrop) send({ type: "helium-tab-viewer:cancel" });
     });
+    const viewer = element("section", "viewer");
+    viewer.tabIndex = -1;
+    viewer.setAttribute("aria-label", "Open tabs");
+    const header = element("header");
+    const list = element("div", "list");
+    viewer.append(header, list);
+    backdrop.append(viewer);
     shadow.append(style, backdrop);
+
+    const livenessTimer = setInterval(() => {
+      try {
+        /** @type {TabViewerEvent} */
+        const heartbeat = { type: "helium-tab-viewer:heartbeat", sessionId };
+        chrome.runtime.sendMessage(heartbeat).catch(removeViewer);
+      } catch {
+        // The extension was reloaded, so this viewer can no longer navigate.
+        removeViewer();
+      }
+    }, 15000);
+
+    return {
+      sessionId,
+      root,
+      shadow,
+      viewer,
+      header,
+      list,
+      rows: [],
+      selectedRow: undefined,
+      livenessTimer,
+    };
   }
 
+  /** @param {TabViewerShowMessage} message */
   function render(message) {
-    currentSessionId = message.sessionId;
     cancelPendingReleaseCommit();
     waitingForShiftRelease = false;
-    startLivenessCheck();
-    ensureViewer();
-    if (/^#[0-9a-f]{6}$/i.test(message.accentColor || "")) {
-      root.style.setProperty("--theme-accent", message.accentColor);
+    const isNewViewer = !openViewer?.root.isConnected;
+    if (!openViewer || isNewViewer) {
+      removeViewer();
+      openViewer = createViewer(message.sessionId);
     }
-    const backdrop = shadow.querySelector(".backdrop");
-    let viewer = backdrop.querySelector(".viewer");
+    const view = openViewer;
+    view.sessionId = message.sessionId;
+    view.root.style.setProperty("--theme-accent", message.accentColor);
     const openTabCount = message.items.reduce(
-      (count, item) => count + item.members.length,
+      (count, item) => count + (item.type === "split" ? item.members.length : 1),
       0,
     );
-    let list;
-    let header;
-    const isNewViewer = !viewer;
+    view.header.textContent = `${openTabCount} OPEN TABS`;
 
-    if (isNewViewer) {
-      viewer = element("section", "viewer");
-      viewer.tabIndex = -1;
-      viewer.setAttribute("aria-label", "Open tabs");
-
-      header = element("header");
-      list = element("div", "list");
-
-      viewer.append(header, list);
-      backdrop.append(viewer);
-    } else {
-      header = viewer.querySelector("header");
-      list = viewer.querySelector(".list");
-    }
-    header.textContent = `${openTabCount} OPEN TABS`;
-
-    const existingRows = [...list.querySelectorAll(":scope > .row")];
-    const canReuseRows = existingRows.length === message.items.length &&
-      existingRows.every((row, index) => row.dataset.blockKey === message.items[index].key);
-    if (canReuseRows) {
-      existingRows.forEach((row, index) => {
-        const selected = index === message.selectedIndex;
-        row.classList.toggle("selected", selected);
-        row.setAttribute("aria-current", String(selected));
-      });
-    } else {
-      const rows = message.items.map((item, index) => {
-        const row = element(
-          "button",
-          `row${index === message.selectedIndex ? " selected" : ""}`,
-        );
+    const canReuseRows = view.rows.length === message.items.length &&
+      view.rows.every((row, index) => row.dataset.blockKey === message.items[index].key);
+    if (!canReuseRows) {
+      view.selectedRow = undefined;
+      view.rows = message.items.map((item) => {
+        const row = element("button", "row");
         row.type = "button";
         row.dataset.blockKey = item.key;
-        row.setAttribute("aria-current", String(index === message.selectedIndex));
+        row.setAttribute("aria-current", "false");
         row.addEventListener("click", () => {
-          send("helium-tab-viewer:select", { blockKey: item.key });
+          send({ type: "helium-tab-viewer:select", blockKey: item.key });
         });
         row.addEventListener("mouseenter", () => {
-          for (const candidate of list.querySelectorAll(":scope > .row")) {
-            const selected = candidate === row;
-            candidate.classList.toggle("selected", selected);
-            candidate.setAttribute("aria-current", String(selected));
-          }
-          send("helium-tab-viewer:hover", { blockKey: item.key });
+          selectRow(row);
+          send({ type: "helium-tab-viewer:hover", blockKey: item.key });
         });
 
         if (item.type === "split") {
           row.classList.add("split-row");
           const members = element("span", "split-members");
-          for (const member of item.members) {
+          item.members.forEach((member, index) => {
             const memberElement = element(
               "span",
-              `split-member${member.id === item.targetTabId ? " focused" : ""}`,
+              `split-member${index === item.focusedIndex ? " focused" : ""}`,
             );
             memberElement.append(
               favicon(member),
-              element("span", "split-member-title", member.title || "Untitled tab"),
+              element("span", "split-member-title", member.title),
             );
             members.append(memberElement);
-          }
+          });
           row.append(members);
         } else {
-          const tab = item.members[0];
           const details = element("span", "details");
           details.append(
-            element("span", "title", tab.title || "Untitled tab"),
-            element("span", "subtitle", tab.subtitle || ""),
+            element("span", "title", item.tab.title),
+            element("span", "subtitle", item.tab.subtitle),
           );
-          row.append(favicon(tab), details);
+          row.append(favicon(item.tab), details);
         }
         return row;
       });
-      list.replaceChildren(...rows);
+      view.list.replaceChildren(...view.rows);
     }
-    list.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+    selectRow(view.rows[message.selectedIndex]);
+    view.selectedRow?.scrollIntoView({ block: "nearest" });
 
     if (isNewViewer) {
       const focusViewer = () => {
-        if (!root?.isConnected) return;
+        if (!view.root.isConnected) return;
         window.focus();
-        viewer.focus({ preventScroll: true });
+        view.viewer.focus({ preventScroll: true });
       };
       focusViewer();
       for (const delay of [0, 50, 150]) setTimeout(focusViewer, delay);
-    } else if (shadow.activeElement !== viewer) {
-      viewer.focus({ preventScroll: true });
+    } else if (view.shadow.activeElement !== view.viewer) {
+      view.viewer.focus({ preventScroll: true });
     }
   }
 
-  chrome.runtime.onMessage.addListener((message) => {
-    if (message?.type === "helium-tab-viewer:show") render(message);
-    if (
-      message?.type === "helium-tab-viewer:hide" &&
-      (!message.sessionId || message.sessionId === currentSessionId)
-    ) {
-      removeViewer();
-    }
-  });
+  chrome.runtime.onMessage.addListener(
+    (/** @type {TabViewerCommand} */ message, _sender, sendResponse) => {
+      if (message?.type === "helium-tab-viewer:show") {
+        render(message);
+        sendResponse(true);
+      } else if (
+        message?.type === "helium-tab-viewer:hide" &&
+        message.sessionId === openViewer?.sessionId
+      ) {
+        removeViewer();
+      }
+    },
+  );
 
   window.addEventListener("keyup", (event) => {
-    if (!root?.isConnected) return;
+    if (!openViewer?.root.isConnected) return;
     if (event.key === "Control") {
       // Karabiner may briefly release its synthetic Control modifier while
       // translating Ctrl-Shift-Tab. Defer the commit so an immediately
@@ -396,7 +430,7 @@
   }, true);
 
   window.addEventListener("keydown", (event) => {
-    if (!root?.isConnected) return;
+    if (!openViewer?.root.isConnected) return;
     if (event.key === "Shift" || event.ctrlKey) {
       cancelPendingReleaseCommit();
     }
@@ -407,17 +441,18 @@
     if (closesSelection) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      send("helium-tab-viewer:close-selected", {
-        blockKey: shadow.querySelector(".row.selected")?.dataset.blockKey,
+      send({
+        type: "helium-tab-viewer:close-selected",
+        blockKey: openViewer.selectedRow?.dataset.blockKey,
       });
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopImmediatePropagation();
-      send("helium-tab-viewer:cancel");
+      send({ type: "helium-tab-viewer:cancel" });
     } else if (event.key === "Enter") {
       event.preventDefault();
       event.stopImmediatePropagation();
-      send("helium-tab-viewer:commit");
+      send({ type: "helium-tab-viewer:commit" });
     }
   }, true);
 })();

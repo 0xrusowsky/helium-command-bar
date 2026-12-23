@@ -5,7 +5,6 @@ import {
   DEFAULT_RESULT_SECTION_ORDER,
   attachBookmarkMetadata,
   bookmarkUrlKey,
-  buildTabBlocks,
   cleanTabTitle,
   displayTabTitle,
   duplicateTabIds,
@@ -20,18 +19,17 @@ import {
   getSettingById,
   getSettingForTab,
   isIgnoredRecentlyClosedTab,
-  isSplitTab,
   normalize,
   normalizeResultSectionOrder,
   resolveInput,
   scoreTab,
   sessionToItem
-} from "../search.js";
+} from "../src/shared/search.js";
 import {
   DEFAULT_COMMAND_BAR_COLOR,
   commandBarThemeCss,
   normalizeThemeColor
-} from "../theme.js";
+} from "../src/shared/theme.js";
 
 const tabs = [
   { id: 1, title: "GitHub · Dashboard", url: "https://github.com/", lastAccessed: 10 },
@@ -144,13 +142,13 @@ test("rejects sparse subsequences in unrelated titles", () => {
 
 test("finds Helium settings destinations by title and keywords", () => {
   const extensionSettings = getSettingById("extension-settings");
-  assert.equal(extensionSettings.extensionOptions, true);
+  assert.equal(extensionSettings?.extensionOptions, true);
   assert.equal(
     filterSettings("command bar settings").some((setting) => setting.id === "extension-settings"),
     false,
   );
   assert.equal(
-    getSettingForTab({ url: "chrome-extension://extension-id/options.html" })?.id,
+    getSettingForTab({ url: "chrome-extension://extension-id/src/pages/options/options.html" })?.id,
     "extension-settings",
   );
 
@@ -184,13 +182,13 @@ test("offers inverse pin and favorite actions for the current tab", () => {
 });
 
 test("recognizes open internal destinations with their most specific behavior", () => {
-  assert.equal(getSettingForTab({ url: "helium://settings" }).id, "settings");
+  assert.equal(getSettingForTab({ url: "helium://settings" })?.id, "settings");
   assert.equal(
-    getSettingForTab({ url: "helium://settings/system/shortcuts" }).id,
+    getSettingForTab({ url: "helium://settings/system/shortcuts" })?.id,
     "keyboard-shortcuts"
   );
-  assert.equal(getSettingForTab({ url: "chrome://extensions/?id=abc" }).id, "extensions");
-  assert.equal(getSettingForTab({ url: "helium://bookmarks/?id=42" }).id, "bookmarks");
+  assert.equal(getSettingForTab({ url: "chrome://extensions/?id=abc" })?.id, "extensions");
+  assert.equal(getSettingForTab({ url: "helium://bookmarks/?id=42" })?.id, "bookmarks");
   assert.equal(getSettingForTab({ url: "https://example.com/extensions" }), null);
 });
 
@@ -207,7 +205,7 @@ test("sorts open tabs by recent access instead of active or pinned state", () =>
 
   assert.deepEqual(filterTabs(openTabs, "").map((tab) => tab.id), [2, 3, 1]);
   assert.deepEqual(
-    filterTabBlocks(openTabs, "").map((block) => block.representative.id),
+    filterTabBlocks(openTabs, "").map((block) => block.members[0].id),
     [2, 3, 1]
   );
 });
@@ -256,6 +254,23 @@ test("flattens and filters bookmarks that are not already open", () => {
   assert.equal(filterTabs([favoriteTab], "github")[0], favoriteTab);
 });
 
+test("attaches the most recently used bookmark for a tab URL", () => {
+  const [tab] = attachBookmarkMetadata([{ id: 1, title: "Docs", url: "https://docs.example/#intro" }], [
+    { id: "old", title: "Old", url: "https://docs.example/", lastAccessed: 10 },
+    { id: "recent", title: "Recent", url: "https://docs.example/#top", lastAccessed: 30 },
+    { id: "tie", title: "Tie", url: "https://docs.example/", lastAccessed: 30 },
+    { id: "other", title: "Other", url: "https://other.example/", lastAccessed: 50 }
+  ]);
+  assert.deepEqual(tab, {
+    id: 1,
+    title: "Docs",
+    url: "https://docs.example/#intro",
+    bookmarkId: "recent",
+    bookmarkTitle: "Recent",
+    searchTitle: "Docs Recent"
+  });
+});
+
 test("ranks an exact URL path component above a partial owner match", () => {
   const favorites = [
     {
@@ -278,31 +293,6 @@ test("ranks an exact URL path component above a partial owner match", () => {
   );
 });
 
-test("groups members of a split view into one tab block", () => {
-  const splitTabs = [
-    { id: 1, windowId: 7, index: 0, title: "Before", splitViewId: -1 },
-    { id: 2, windowId: 7, index: 1, title: "Docs", splitViewId: 42, lastAccessed: 20 },
-    { id: 3, windowId: 7, index: 2, title: "Preview", splitViewId: 42, active: true, lastAccessed: 10 },
-    { id: 4, windowId: 7, index: 3, title: "After", splitViewId: -1 }
-  ];
-
-  assert.equal(isSplitTab(splitTabs[0]), false);
-  assert.equal(isSplitTab(splitTabs[1]), true);
-  const blocks = buildTabBlocks(splitTabs);
-  assert.equal(blocks.length, 3);
-  assert.equal(blocks[1].type, "split");
-  assert.deepEqual(blocks[1].members.map((tab) => tab.id), [2, 3]);
-  assert.equal(blocks[1].representative.id, 3);
-});
-
-test("treats a lone visible split member as a normal tab", () => {
-  const [block] = buildTabBlocks([
-    { id: 2, windowId: 7, index: 1, splitViewId: 42, active: false }
-  ]);
-  assert.equal(block.type, "single");
-  assert.equal(block.splitViewId, null);
-});
-
 test("matches a split block through either pane", () => {
   const splitTabs = [
     { id: 2, windowId: 7, index: 1, title: "API documentation", url: "https://docs.example", splitViewId: 42 },
@@ -312,14 +302,6 @@ test("matches a split block through either pane", () => {
   assert.equal(filterTabBlocks(splitTabs, "documentation")[0].type, "split");
   assert.equal(filterTabBlocks(splitTabs, "localhost")[0].members.length, 2);
   assert.equal(filterTabBlocks(splitTabs, "missing").length, 0);
-});
-
-test("does not combine equal split IDs from different windows", () => {
-  const splitTabs = [
-    { id: 1, windowId: 7, index: 0, splitViewId: 42 },
-    { id: 2, windowId: 8, index: 0, splitViewId: 42 }
-  ];
-  assert.equal(buildTabBlocks(splitTabs).length, 2);
 });
 
 test("filters built-in settings and placeholder tabs from recently closed", () => {
@@ -356,8 +338,8 @@ test("keeps useful tabs from a closed window while filtering placeholders", () =
       ]
     }
   });
-  assert.equal(item.title, "Useful documentation");
-  assert.equal(item.tabCount, 1);
+  assert.equal(item?.title, "Useful documentation");
+  assert.equal(item?.tabCount, 1);
 });
 
 test("converts closed tabs and windows into searchable items", () => {
@@ -369,8 +351,8 @@ test("converts closed tabs and windows into searchable items", () => {
       url: "https://helium.computer/releases"
     }
   });
-  assert.equal(closedTab.title, "Helium release notes");
-  assert.equal(closedTab.isWindow, false);
+  assert.equal(closedTab?.title, "Helium release notes");
+  assert.equal(closedTab?.isWindow, false);
 
   const closedWindow = sessionToItem({
     lastModified: 20,
@@ -382,8 +364,8 @@ test("converts closed tabs and windows into searchable items", () => {
       ]
     }
   });
-  assert.equal(closedWindow.title, "Hidden match + 1 more");
-  assert.equal(closedWindow.tabCount, 2);
+  assert.equal(closedWindow?.title, "Hidden match + 1 more");
+  assert.equal(closedWindow?.tabCount, 2);
 });
 
 test("searches every tab in a recently closed window", () => {
@@ -430,8 +412,8 @@ test("resolves common URL inputs", () => {
     url: "https://example.com/path",
     display: "example.com/path"
   });
-  assert.equal(resolveInput("http://localhost:3000").kind, "url");
-  assert.equal(resolveInput("192.168.1.2:8080/admin").kind, "url");
+  assert.equal(resolveInput("http://localhost:3000")?.kind, "url");
+  assert.equal(resolveInput("192.168.1.2:8080/admin")?.kind, "url");
 });
 
 test("treats ordinary text and unsafe protocols as searches", () => {
@@ -439,5 +421,5 @@ test("treats ordinary text and unsafe protocols as searches", () => {
     kind: "search",
     text: "helium browser"
   });
-  assert.equal(resolveInput("javascript:alert(1)").kind, "search");
+  assert.equal(resolveInput("javascript:alert(1)")?.kind, "search");
 });

@@ -478,39 +478,6 @@ kbd {
   fill-opacity: 0.72;
 }
 
-.closed-favicon-box {
-  filter: saturate(0.55);
-  opacity: 0.82;
-}
-
-.restore-pill {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--muted) 10%, transparent);
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.restore-icon {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.8;
-}
-
-.recently-closed-row.selected .restore-pill {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-}
-
 .close-tab {
   display: none;
   width: 26px;

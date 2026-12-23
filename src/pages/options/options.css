@@ -91,11 +91,7 @@ h2 {
   font-size: 16px;
 }
 
-#save-status,
-#blur-status,
-#results-status,
-#duplicates-status,
-#theme-status {
+.section-status {
   padding: 3px 8px;
   border-radius: 999px;
   opacity: 0;
@@ -106,15 +102,11 @@ h2 {
   transition: opacity 160ms ease;
 }
 
-#save-status.visible,
-#blur-status.visible,
-#results-status.visible,
-#duplicates-status.visible,
-#theme-status.visible {
+.section-status.visible {
   opacity: 1;
 }
 
-#blur-status.error {
+.section-status.error {
   background: rgba(190, 45, 45, 0.1);
   color: #c94b4b;
 }

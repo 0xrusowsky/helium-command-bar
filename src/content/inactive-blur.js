@@ -6,6 +6,7 @@
   root.id = rootId;
   root.setAttribute("aria-hidden", "true");
 
+  /** @param {"focus" | "dim" | "blur"} mode */
   function applyMode(mode) {
     const focused = mode === "focus";
     const blur = mode === "blur";
@@ -32,19 +33,31 @@
     chrome.storage.onChanged.removeListener(removeWhenDisabled);
   }
 
+  /**
+   * Applies `helium-command-bar:set-inactive-effect` messages and ignores all others.
+   * @param {unknown} message
+   * @param {chrome.runtime.MessageSender} _sender
+   * @param {(response: { ok: true }) => void} sendResponse
+   */
   function handleMessage(message, _sender, sendResponse) {
-    if (message?.type === "helium-command-bar:set-inactive-effect") {
-      if (["focus", "dim", "blur"].includes(message.mode)) applyMode(message.mode);
-      else cleanup();
-      sendResponse({ ok: true });
+    if (
+      typeof message !== "object" ||
+      message === null ||
+      !("type" in message) ||
+      message.type !== "helium-command-bar:set-inactive-effect"
+    ) {
       return;
     }
-    if (message?.type === "helium-command-bar:remove-inactive-blur") {
-      cleanup();
-      sendResponse({ ok: true });
-    }
+    const mode = "mode" in message ? message.mode : undefined;
+    if (mode === "focus" || mode === "blur") applyMode(mode);
+    else cleanup();
+    sendResponse({ ok: true });
   }
 
+  /**
+   * @param {Record<string, chrome.storage.StorageChange>} changes
+   * @param {string} areaName
+   */
   function removeWhenDisabled(changes, areaName) {
     if (areaName === "sync" && changes.blurInactiveSplitPane?.newValue === false) cleanup();
   }
