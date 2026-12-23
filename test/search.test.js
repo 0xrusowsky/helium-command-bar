@@ -232,7 +232,8 @@ test("flattens and filters bookmarks that are not already open", () => {
   );
   assert.equal(filterBookmarks(bookmarks, "chrome", []).length, 1);
   assert.deepEqual(filterBookmarks(bookmarks, "", [], ["folder"]).map((item) => item.id), ["b2"]);
-  assert.deepEqual(filterBookmarks(bookmarks, "", [], ["root"]).map((item) => item.id), ["b2", "b1"]);
+  assert.deepEqual(filterBookmarks(bookmarks, "", [], ["root"]).map((item) => item.id), ["b1"]);
+  assert.deepEqual(filterBookmarks(bookmarks, "", [], ["root", "folder"]).map((item) => item.id), ["b2", "b1"]);
   assert.deepEqual(filterBookmarks(bookmarks, "", [], []).map((item) => item.id), []);
   assert.deepEqual(filterBookmarks([{
     id: "ai-cost",
@@ -392,10 +393,58 @@ test("filters deep browser history and excludes URLs already represented", () =>
   ];
 
   assert.deepEqual(
-    filterHistory(history, "tempo", ["https://docs.tempo.xyz/guide"]).map((item) => item.url),
+    filterHistory(history, "tempo", { excludedUrls: ["https://docs.tempo.xyz/guide"] }).map((item) => item.url),
     ["https://github.com/tempoxyz/tempo"]
   );
   assert.deepEqual(filterHistory(history, ""), []);
+});
+
+test("collapses query variants of a page only when they share a title", () => {
+  const history = [
+    { title: "AI Cost Explorer", url: "https://ai.tehq.net/?model=one", lastVisitTime: 30 },
+    { title: "AI Cost Explorer", url: "https://ai.tehq.net/?model=two", lastVisitTime: 20 },
+    { title: "AI Cost Details", url: "https://ai.tehq.net/details", lastVisitTime: 10 },
+    { title: "", url: "https://ai.tehq.net/run?id=1", lastVisitTime: 7 },
+    { title: "", url: "https://ai.tehq.net/run?id=2", lastVisitTime: 6 },
+    { title: "First video - YouTube", url: "https://www.youtube.com/watch?v=one", lastVisitTime: 9 },
+    { title: "Second video - YouTube", url: "https://www.youtube.com/watch?v=two", lastVisitTime: 8 }
+  ];
+
+  assert.deepEqual(filterHistory(history, "ai").map((item) => item.url), [
+    "https://ai.tehq.net/?model=one",
+    "https://ai.tehq.net/details",
+    "https://ai.tehq.net/run?id=1",
+    "https://ai.tehq.net/run?id=2"
+  ]);
+  assert.deepEqual(filterHistory(history, "youtube").map((item) => item.url), [
+    "https://www.youtube.com/watch?v=one",
+    "https://www.youtube.com/watch?v=two"
+  ]);
+});
+
+test("hides query variants of bookmarked pages but only exact open-tab URLs", () => {
+  const history = [
+    { title: "AI Cost Explorer", url: "https://ai.tehq.net/?model=one", lastVisitTime: 30 },
+    { title: "AI Cost Details", url: "https://ai.tehq.net/details", lastVisitTime: 20 },
+    { title: "First video - YouTube", url: "https://www.youtube.com/watch?v=one", lastVisitTime: 10 },
+    { title: "Second video - YouTube", url: "https://www.youtube.com/watch?v=two", lastVisitTime: 5 }
+  ];
+  const urls = (/** @type {Parameters<typeof filterHistory>[2]} */ represented) =>
+    filterHistory(history, "ai", represented).map((item) => item.url);
+  const videoUrls = (/** @type {Parameters<typeof filterHistory>[2]} */ represented) =>
+    filterHistory(history, "video", represented).map((item) => item.url);
+
+  assert.deepEqual(urls({ bookmarkUrls: ["https://ai.tehq.net/"] }), ["https://ai.tehq.net/details"]);
+  assert.deepEqual(urls({ excludedUrls: ["https://ai.tehq.net/"] }), [
+    "https://ai.tehq.net/?model=one",
+    "https://ai.tehq.net/details"
+  ]);
+  assert.deepEqual(videoUrls({ excludedUrls: ["https://www.youtube.com/watch?v=one"] }), [
+    "https://www.youtube.com/watch?v=two"
+  ]);
+  assert.deepEqual(videoUrls({ bookmarkUrls: ["https://www.youtube.com/watch?v=one"] }), [
+    "https://www.youtube.com/watch?v=two"
+  ]);
 });
 
 test("sorts recently closed sessions by recency", () => {

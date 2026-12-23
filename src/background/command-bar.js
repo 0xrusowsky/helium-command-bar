@@ -223,11 +223,13 @@ async function queryRows(query, requesterTab) {
     ? filterBookmarks(configuredBookmarks, query, regularTabs)
     : [];
   const matchedClosed = settings.showRecentlyClosed ? filterRecentlyClosed(sessions, query) : [];
-  const matchedHistory = filterHistory(historyItems, query, [
-    ...allTabs.map(tabUrl),
-    ...matchedBookmarks.map((bookmark) => bookmark.url),
-    ...sessions.flatMap((session) => (session.tab ? [session.tab] : session.window?.tabs ?? []).map(tabUrl))
-  ]);
+  const matchedHistory = filterHistory(historyItems, query, {
+    excludedUrls: [
+      ...allTabs.map(tabUrl),
+      ...sessions.flatMap((session) => (session.tab ? [session.tab] : session.window?.tabs ?? []).map(tabUrl))
+    ],
+    bookmarkUrls: matchedBookmarks.map((bookmark) => bookmark.url)
+  });
 
   /** @type {CommandBarRow[]} */
   const openRows = matchedBlocks.map((block) => {
