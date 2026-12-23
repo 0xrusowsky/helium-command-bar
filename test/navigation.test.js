@@ -11,8 +11,13 @@ import {
   setRememberedTabId,
   sortTabBlocksByRecentUse,
   unfocusedNewTabIds,
-} from "../navigation.js";
+} from "../src/shared/navigation.js";
 
+/**
+ * @param {number} id
+ * @param {number} index
+ * @param {{ windowId?: number, active?: boolean, lastAccessed?: number, splitViewId?: number }} [options]
+ */
 function tab(id, index, options = {}) {
   return {
     id,
@@ -46,17 +51,44 @@ test("recognizes split membership without treating a missing ID as split", () =>
 
 test("groups split members into one ordered block", () => {
   const tabs = [
-    tab(1, 0),
-    tab(2, 1, { splitViewId: 10 }),
-    tab(3, 2, { splitViewId: 10 }),
     tab(4, 3),
+    tab(3, 2, { splitViewId: 10, active: true, lastAccessed: 10 }),
+    tab(2, 1, { splitViewId: 10, lastAccessed: 20 }),
+    tab(1, 0, { splitViewId: -1 }),
   ];
 
-  const blocks = buildTabBlocks(tabs);
-  assert.equal(blocks.length, 3);
+  assert.deepEqual(buildTabBlocks(tabs), [
+    { type: "tab", key: "tab:1", members: [tabs[3]], active: false, lastAccessed: 0 },
+    {
+      type: "split",
+      key: "split:1:10",
+      windowId: 1,
+      splitViewId: 10,
+      members: [tabs[2], tabs[1]],
+      active: true,
+      lastAccessed: 20,
+    },
+    { type: "tab", key: "tab:4", members: [tabs[0]], active: false, lastAccessed: 0 },
+  ]);
+});
+
+test("treats a lone visible split member as an ordinary tab", () => {
+  const lone = tab(2, 1, { windowId: 7, splitViewId: 42 });
+  assert.deepEqual(buildTabBlocks([lone]), [
+    { type: "tab", key: "split:7:42", members: [lone], active: false, lastAccessed: 0 },
+  ]);
+});
+
+test("does not combine equal split IDs from different windows", () => {
+  const blocks = buildTabBlocks([
+    tab(1, 0, { windowId: 7, splitViewId: 42 }),
+    tab(2, 1, { windowId: 7, splitViewId: 42 }),
+    tab(3, 0, { windowId: 8, splitViewId: 42 }),
+    tab(4, 1, { windowId: 8, splitViewId: 42 }),
+  ]);
   assert.deepEqual(
-    blocks.map((block) => block.members.map((member) => member.id)),
-    [[1], [2, 3], [4]],
+    blocks.map((block) => [block.key, block.members.map((member) => member.id)]),
+    [["split:7:42", [1, 2]], ["split:8:42", [3, 4]]],
   );
 });
 
@@ -141,8 +173,10 @@ test("an open viewer supports arbitrary next and previous movement", () => {
     tab(3, 2, { splitViewId: 10 }),
     tab(4, 3),
   ]);
+  /** @type {string | null} */
   let selectedKey = null;
 
+  /** @param {Direction} direction */
   function move(direction) {
     const index = getAdjacentBlockIndex(blocks, 1, selectedKey, direction);
     selectedKey = blocks[index].key;
@@ -266,16 +300,17 @@ test("returns no block target when the window contains one block", () => {
 });
 
 test("rejects unsupported navigation directions", () => {
+  const unsupported = /** @type {Direction} */ (/** @type {unknown} */ (0));
   assert.throws(
-    () => getBlockNavigationTarget([tab(1, 0)], 1, 0),
+    () => getBlockNavigationTarget([tab(1, 0)], 1, unsupported),
     /Unsupported navigation direction/,
   );
   assert.throws(
-    () => getAdjacentBlockIndex(buildTabBlocks([tab(1, 0)]), 1, null, 0),
+    () => getAdjacentBlockIndex(buildTabBlocks([tab(1, 0)]), 1, null, unsupported),
     /Unsupported navigation direction/,
   );
   assert.throws(
-    () => getSplitPaneCycleTarget([tab(1, 0)], 1, 0),
+    () => getSplitPaneCycleTarget([tab(1, 0)], 1, unsupported),
     /Unsupported navigation direction/,
   );
 });

@@ -4,7 +4,7 @@ import test from "node:test";
 import {
   extensionIconDataUrl,
   extensionIconSvg,
-} from "../icon.js";
+} from "../src/shared/icon.js";
 
 test("builds a themed split-search extension icon", () => {
   const neutral = extensionIconSvg("invalid");

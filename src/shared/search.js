@@ -1,3 +1,119 @@
+/** @import { BlockTab, TabBlock } from "./navigation.js" */
+import { buildTabBlocks } from "./navigation.js";
+
+/**
+ * The page fields text search reads. `searchTitle`, when set, is matched in
+ * place of `title`.
+ * @typedef {object} SearchablePage
+ * @property {string} [title]
+ * @property {string} [searchTitle]
+ * @property {string} [url]
+ * @property {string} [pendingUrl]
+ */
+
+/** @typedef {"open" | "favorites" | "closed"} ResultSection */
+
+/**
+ * A browser destination the command bar can open and recognize in open tabs.
+ * @typedef {object} SettingsEntry
+ * @property {string} id
+ * @property {string} title
+ * @property {string} url browser URL, or an extension-root-relative page path when `extensionOptions` is set.
+ * @property {string} description
+ * @property {string} keywords space-separated extra search terms.
+ * @property {"settings" | "keyboard" | "extensions" | "bookmarks"} icon
+ * @property {readonly string[]} aliases URL prefixes identifying a tab that shows this destination.
+ * @property {true} [extensionOptions] set only for this extension's options page.
+ * @property {true} [hidden] excluded from search results.
+ */
+
+/**
+ * A command on the current tab, with its effect precomputed from the tab's state.
+ * @typedef {{
+ *   id: "toggle-pin",
+ *   title: string,
+ *   description: string,
+ *   keywords: string,
+ *   icon: "pin",
+ *   nextPinned: boolean,
+ * } | {
+ *   id: "toggle-favorite",
+ *   title: string,
+ *   description: string,
+ *   keywords: string,
+ *   icon: "favorite",
+ *   nextFavorite: boolean,
+ *   bookmarkId: string | null,
+ * }} TabAction
+ */
+
+/**
+ * Bookmark fields merged into a tab whose URL is bookmarked.
+ * @typedef {object} TabBookmarkMetadata
+ * @property {string} bookmarkId
+ * @property {string} bookmarkTitle
+ * @property {string} searchTitle the tab and bookmark titles, so either matches.
+ */
+
+/**
+ * A bookmark (not a folder) from the bookmark tree.
+ * @typedef {object} Bookmark
+ * @property {string} id
+ * @property {string} title the bookmark title, or its URL when untitled.
+ * @property {string} url
+ * @property {string} folder the titled ancestor folders joined with " / ".
+ * @property {string[]} folderIds every ancestor folder ID, root first.
+ * @property {number} dateAdded 0 when unknown.
+ * @property {number} lastAccessed last use, else creation time, else 0.
+ */
+
+/**
+ * @typedef {Pick<chrome.bookmarks.BookmarkTreeNode, "id" | "url" | "dateAdded" | "dateLastUsed"> & {
+ *   title?: string,
+ *   children?: BookmarkSourceNode[],
+ * }} BookmarkSourceNode
+ */
+
+/** @typedef {SearchablePage & { sessionId?: string, active?: boolean, favIconUrl?: string }} ClosedTab */
+
+/**
+ * The fields of a chrome.sessions.Session that recently-closed search reads.
+ * @typedef {object} ClosedSession
+ * @property {number} [lastModified]
+ * @property {ClosedTab} [tab]
+ * @property {{ sessionId?: string, tabs?: ClosedTab[] }} [window]
+ */
+
+/**
+ * A recently closed tab or window. A window is titled after its active (or
+ * first) tab plus a count of the others; placeholder tabs are left out.
+ * @typedef {object} ClosedItem
+ * @property {string} sessionId
+ * @property {string} title
+ * @property {string} url
+ * @property {string} favIconUrl
+ * @property {number} tabCount
+ * @property {boolean} isWindow
+ * @property {number} lastModified
+ * @property {string} searchableTitle every tab title, space-separated.
+ * @property {string} searchableUrl every tab URL, space-separated.
+ */
+
+/**
+ * @typedef {object} HistoryResult
+ * @property {string} title
+ * @property {string} url
+ * @property {number} lastVisitTime
+ * @property {number} visitCount
+ * @property {number} typedCount
+ */
+
+/**
+ * What typed command-bar input should do: open `url` (`display` is the text
+ * as typed) or run a web search for `text`.
+ * @typedef {{ kind: "url", url: string, display: string } | { kind: "search", text: string }} ResolvedInput
+ */
+
 const ALLOWED_PROTOCOLS = new Set([
   "http:",
   "https:",
@@ -7,17 +123,25 @@ const ALLOWED_PROTOCOLS = new Set([
   "helium:"
 ]);
 
+/** @type {readonly ResultSection[]} */
 export const DEFAULT_RESULT_SECTION_ORDER = Object.freeze([
   "open",
   "favorites",
   "closed"
 ]);
 
+/**
+ * Returns every result section exactly once: the known sections of `value` in
+ * their given order, then any missing ones in default order.
+ * @param {unknown} value a stored, unvalidated setting.
+ * @returns {ResultSection[]}
+ */
 export function normalizeResultSectionOrder(value) {
-  const allowed = new Set(DEFAULT_RESULT_SECTION_ORDER);
+  /** @type {ResultSection[]} */
   const normalized = [];
   for (const key of Array.isArray(value) ? value : []) {
-    if (allowed.has(key) && !normalized.includes(key)) normalized.push(key);
+    const section = DEFAULT_RESULT_SECTION_ORDER.find((candidate) => candidate === key);
+    if (section && !normalized.includes(section)) normalized.push(section);
   }
   for (const key of DEFAULT_RESULT_SECTION_ORDER) {
     if (!normalized.includes(key)) normalized.push(key);
@@ -25,11 +149,12 @@ export function normalizeResultSectionOrder(value) {
   return normalized;
 }
 
+/** @type {readonly SettingsEntry[]} */
 export const SETTINGS_ENTRIES = Object.freeze([
   Object.freeze({
     id: "extension-settings",
     title: "Helium Command Bar settings",
-    url: "options.html",
+    url: "src/pages/options/options.html",
     description: "Configure the Helium Command Bar extension",
     keywords: "extension options preferences configuration command bar",
     icon: "settings",
@@ -78,6 +203,10 @@ export const SETTINGS_ENTRIES = Object.freeze([
   })
 ]);
 
+/**
+ * Lowercases, strips diacritics and trims `value` for matching.
+ * @param {string} value
+ */
 export function normalize(value) {
   return value
     .toLocaleLowerCase()
@@ -86,6 +215,11 @@ export function normalize(value) {
     .trim();
 }
 
+/**
+ * @param {string} needle
+ * @param {string} haystack
+ * @returns {number | null}
+ */
 function subsequenceScore(needle, haystack) {
   if (!needle || !haystack) return null;
 
@@ -127,6 +261,12 @@ function subsequenceScore(needle, haystack) {
   return bestScore;
 }
 
+/**
+ * @param {string} token
+ * @param {string} field
+ * @param {number} weight
+ * @returns {number | null}
+ */
 function fieldScore(token, field, weight) {
   if (!field) return null;
   if (field === token) return 1000 * weight;
@@ -151,6 +291,11 @@ function fieldScore(token, field, weight) {
   return fuzzy === null ? null : fuzzy * weight;
 }
 
+/**
+ * @param {string} token
+ * @param {string} value
+ * @returns {number | null}
+ */
 function urlComponentScore(token, value) {
   if (!value) return null;
 
@@ -168,6 +313,7 @@ function urlComponentScore(token, value) {
         }
       });
     const parts = [...hostParts, ...pathParts];
+    /** @type {number | null} */
     let best = null;
 
     parts.forEach((part, index) => {
@@ -184,6 +330,14 @@ function urlComponentScore(token, value) {
   }
 }
 
+/**
+ * Scores how well `tab` matches every whitespace-separated query token;
+ * higher is better. Returns 0 for a blank query and null when any token fails
+ * to match.
+ * @param {SearchablePage} tab
+ * @param {string} query
+ * @returns {number | null}
+ */
 export function scoreTab(tab, query) {
   const normalizedQuery = normalize(query);
   if (!normalizedQuery) return 0;
@@ -207,32 +361,64 @@ export function scoreTab(tab, query) {
   return total;
 }
 
+/**
+ * Returns the items whose page matches `query`, best score first. Equal
+ * scores, and every item for a blank query, are ordered by `compareTies`,
+ * then by input order.
+ * @template T
+ * @param {readonly T[]} items
+ * @param {string} query
+ * @param {(item: T) => SearchablePage} pageOf the text to match for an item.
+ * @param {(left: T, right: T) => number} [compareTies]
+ * @returns {T[]}
+ */
+function rankByScore(items, query, pageOf, compareTies = () => 0) {
+  /** @type {{ item: T, score: number }[]} */
+  const scored = [];
+  for (const item of items) {
+    const score = scoreTab(pageOf(item), query);
+    if (score !== null) scored.push({ item, score });
+  }
+  scored.sort((left, right) => right.score - left.score || compareTies(left.item, right.item));
+  return scored.map(({ item }) => item);
+}
+
+/**
+ * Returns the visible settings entries matching `query`, best first; none for a blank query.
+ * @param {string} query
+ * @returns {SettingsEntry[]}
+ */
 export function filterSettings(query) {
   const normalizedQuery = normalize(query);
   if (!normalizedQuery) return [];
 
-  return SETTINGS_ENTRIES
-    .filter((setting) => !setting.hidden)
-    .map((setting) => ({
-      setting,
-      score: scoreTab({
-        title: `${setting.title} ${setting.keywords}`,
-        url: setting.url
-      }, normalizedQuery)
-    }))
-    .filter(({ score }) => score !== null)
-    .sort((left, right) => right.score - left.score)
-    .map(({ setting }) => setting);
+  return rankByScore(
+    SETTINGS_ENTRIES.filter((setting) => !setting.hidden),
+    normalizedQuery,
+    (setting) => ({ title: `${setting.title} ${setting.keywords}`, url: setting.url })
+  );
 }
 
+/**
+ * @param {string} id
+ * @returns {SettingsEntry | null}
+ */
 export function getSettingById(id) {
   return SETTINGS_ENTRIES.find((setting) => setting.id === id) || null;
 }
 
+/**
+ * Returns the current-tab actions matching `query`, best first; none for a
+ * blank query or a tab without an ID.
+ * @param {string} query
+ * @param {{ id?: number, pinned?: boolean, bookmarkId?: string | null } | null | undefined} currentTab
+ * @returns {TabAction[]}
+ */
 export function filterTabActions(query, currentTab) {
   const normalizedQuery = normalize(query);
   if (!normalizedQuery || !currentTab?.id) return [];
 
+  /** @type {TabAction[]} */
   const actions = [
     {
       id: "toggle-pin",
@@ -257,42 +443,47 @@ export function filterTabActions(query, currentTab) {
     }
   ];
 
-  return actions
-    .map((action) => ({
-      action,
-      score: scoreTab({
-        title: `${action.title} ${action.keywords}`,
-        url: ""
-      }, normalizedQuery)
-    }))
-    .filter(({ score }) => score !== null)
-    .sort((left, right) => right.score - left.score)
-    .map(({ action }) => action);
+  return rankByScore(
+    actions,
+    normalizedQuery,
+    (action) => ({ title: `${action.title} ${action.keywords}`, url: "" })
+  );
 }
 
+const NORMALIZED_SETTING_ALIASES = SETTINGS_ENTRIES.flatMap((setting) =>
+  setting.aliases.map((alias) => ({ setting, normalizedAlias: normalize(alias).replace(/\/$/, "") }))
+);
+
+/**
+ * Returns the settings entry an open tab shows, preferring the most specific
+ * alias, or null when the tab shows none.
+ * @param {Pick<SearchablePage, "url" | "pendingUrl"> | null | undefined} tab
+ * @returns {SettingsEntry | null}
+ */
 export function getSettingForTab(tab) {
   const url = normalize(tab?.url || tab?.pendingUrl || "").replace(/[?#].*$/, "").replace(/\/$/, "");
-  if (/^chrome-extension:\/\/[^/]+\/options\.html$/.test(url)) {
+  if (/^chrome-extension:\/\/[^/]+\/src\/pages\/options\/options\.html$/.test(url)) {
     return getSettingById("extension-settings");
   }
   let bestMatch = null;
   let bestLength = -1;
 
-  for (const setting of SETTINGS_ENTRIES) {
-    for (const alias of setting.aliases || [setting.url]) {
-      const normalizedAlias = normalize(alias).replace(/\/$/, "");
-      if (
-        (url === normalizedAlias || url.startsWith(`${normalizedAlias}/`)) &&
-        normalizedAlias.length > bestLength
-      ) {
-        bestMatch = setting;
-        bestLength = normalizedAlias.length;
-      }
+  for (const { setting, normalizedAlias } of NORMALIZED_SETTING_ALIASES) {
+    if (
+      (url === normalizedAlias || url.startsWith(`${normalizedAlias}/`)) &&
+      normalizedAlias.length > bestLength
+    ) {
+      bestMatch = setting;
+      bestLength = normalizedAlias.length;
     }
   }
   return bestMatch;
 }
 
+/**
+ * Returns the tab title without redundant site branding (currently GitHub's).
+ * @param {SearchablePage | null | undefined} tab
+ */
 export function cleanTabTitle(tab) {
   const title = tab?.title || "";
   const value = tab?.url || tab?.pendingUrl || "";
@@ -307,24 +498,36 @@ export function cleanTabTitle(tab) {
   return title;
 }
 
+/**
+ * Returns the bookmark title of a bookmarked tab, else its cleaned title.
+ * @param {(SearchablePage & { bookmarkTitle?: string }) | null | undefined} tab
+ */
 export function displayTabTitle(tab) {
   return tab?.bookmarkTitle || cleanTabTitle(tab);
 }
 
+/**
+ * Returns the tabs matching `query`, best first and then most recently
+ * accessed first; a blank query keeps every tab.
+ * @template {SearchablePage & { lastAccessed?: number }} T
+ * @param {readonly T[]} tabs
+ * @param {string} query
+ * @returns {T[]}
+ */
 export function filterTabs(tabs, query) {
-  const normalizedQuery = normalize(query);
-  const scored = tabs
-    .map((tab) => ({ tab, score: scoreTab(tab, normalizedQuery) }))
-    .filter(({ score }) => score !== null);
-
-  scored.sort((left, right) => {
-    if (normalizedQuery && right.score !== left.score) return right.score - left.score;
-    return (right.tab.lastAccessed || 0) - (left.tab.lastAccessed || 0);
-  });
-
-  return scored.map(({ tab }) => tab);
+  return rankByScore(
+    tabs,
+    query,
+    (tab) => tab,
+    (left, right) => (right.lastAccessed || 0) - (left.lastAccessed || 0)
+  );
 }
 
+/**
+ * Returns the URL identity used to match bookmarks to pages: the URL without
+ * its fragment, or the normalized text when it is not a valid URL.
+ * @param {string} value
+ */
 export function bookmarkUrlKey(value) {
   try {
     const url = new URL(value);
@@ -335,15 +538,26 @@ export function bookmarkUrlKey(value) {
   }
 }
 
+/**
+ * Returns the IDs of tabs whose exact URL another tab also shows, keeping one
+ * tab per URL: `preferredTabId`, else a pinned, else an active, else the most
+ * recently accessed tab.
+ * @param {ReadonlyArray<Pick<Partial<chrome.tabs.Tab>, "id" | "url" | "pendingUrl" | "pinned" | "active" | "lastAccessed">>} tabs
+ * @param {number} [preferredTabId]
+ * @returns {number[]}
+ */
 export function duplicateTabIds(tabs, preferredTabId) {
+  /** @type {Map<string, typeof tabs[number][]>} */
   const tabsByUrl = new Map();
   for (const tab of tabs || []) {
     const url = tab?.url || tab?.pendingUrl || "";
     if (!url) continue;
-    if (!tabsByUrl.has(url)) tabsByUrl.set(url, []);
-    tabsByUrl.get(url).push(tab);
+    const matchingTabs = tabsByUrl.get(url);
+    if (matchingTabs) matchingTabs.push(tab);
+    else tabsByUrl.set(url, [tab]);
   }
 
+  /** @type {number[]} */
   const duplicateIds = [];
   for (const matchingTabs of tabsByUrl.values()) {
     if (matchingTabs.length < 2) continue;
@@ -356,14 +570,24 @@ export function duplicateTabIds(tabs, preferredTabId) {
     duplicateIds.push(...matchingTabs
       .filter((tab) => tab.id !== survivor.id)
       .map((tab) => tab.id)
-      .filter(Number.isInteger));
+      .filter(/** @returns {id is number} */ (id) => Number.isInteger(id)));
   }
   return duplicateIds;
 }
 
+/**
+ * Returns every bookmark in the trees under `nodes`, depth-first.
+ * @param {readonly BookmarkSourceNode[] | null | undefined} nodes
+ * @returns {Bookmark[]}
+ */
 export function flattenBookmarks(nodes) {
+  /** @type {Bookmark[]} */
   const bookmarks = [];
 
+  /**
+   * @param {BookmarkSourceNode} node
+   * @param {{ id: string, title: string }[]} folders
+   */
   function visit(node, folders) {
     if (node.url) {
       bookmarks.push({
@@ -372,7 +596,6 @@ export function flattenBookmarks(nodes) {
         url: node.url,
         folder: folders.map((folder) => folder.title).filter(Boolean).join(" / "),
         folderIds: folders.map((folder) => folder.id),
-        parentFolderId: folders.at(-1)?.id || null,
         dateAdded: node.dateAdded || 0,
         lastAccessed: node.dateLastUsed || node.dateAdded || 0
       });
@@ -389,13 +612,24 @@ export function flattenBookmarks(nodes) {
   return bookmarks;
 }
 
+/**
+ * Returns `tabs` with each bookmarked tab replaced by a copy carrying the
+ * metadata of its most recently used bookmark; other tabs are returned as is.
+ * @template {SearchablePage & Partial<TabBookmarkMetadata>} T
+ * @param {readonly T[]} tabs
+ * @param {ReadonlyArray<Pick<Bookmark, "id" | "url"> & Partial<Pick<Bookmark, "title" | "dateAdded" | "lastAccessed">>>} bookmarks
+ * @returns {Array<T & Partial<TabBookmarkMetadata>>}
+ */
 export function attachBookmarkMetadata(tabs, bookmarks) {
+  /** @param {typeof bookmarks[number]} bookmark */
+  const recency = (bookmark) => bookmark.lastAccessed || bookmark.dateAdded || 0;
+  /** @type {Map<string, typeof bookmarks[number]>} */
   const bookmarksByUrl = new Map();
-  for (const bookmark of [...(bookmarks || [])].sort((left, right) =>
-    (right.lastAccessed || right.dateAdded || 0) - (left.lastAccessed || left.dateAdded || 0)
-  )) {
+  for (const bookmark of bookmarks || []) {
     const key = bookmarkUrlKey(bookmark.url);
-    if (key && !bookmarksByUrl.has(key)) bookmarksByUrl.set(key, bookmark);
+    if (!key) continue;
+    const current = bookmarksByUrl.get(key);
+    if (!current || recency(bookmark) > recency(current)) bookmarksByUrl.set(key, bookmark);
   }
 
   return (tabs || []).map((tab) => {
@@ -410,16 +644,35 @@ export function attachBookmarkMetadata(tabs, bookmarks) {
   });
 }
 
+/**
+ * Returns the bookmarks inside any of `selectedFolderIds` (at any depth), or
+ * all of them when no folder selection is configured.
+ * @template {Partial<Pick<Bookmark, "folderIds">>} T
+ * @param {readonly T[]} bookmarks
+ * @param {readonly string[] | null} [selectedFolderIds] null means no selection.
+ * @returns {readonly T[]}
+ */
 export function bookmarksInFolders(bookmarks, selectedFolderIds = null) {
   if (!Array.isArray(selectedFolderIds)) return bookmarks || [];
   const selectedFolders = new Set(selectedFolderIds);
   return (bookmarks || []).filter((bookmark) =>
-    (bookmark.folderIds || [bookmark.parentFolderId]).some((folderId) =>
+    (bookmark.folderIds ?? []).some((folderId) =>
       selectedFolders.has(folderId)
     )
   );
 }
 
+/**
+ * Returns up to `limit` bookmarks in the selected folders that match `query`
+ * and whose page is not among `representedOpenTabs`, ranked like filterTabs.
+ * @template {Pick<Bookmark, "url"> & Partial<Pick<Bookmark, "title" | "folderIds" | "lastAccessed">>} T
+ * @param {readonly T[]} bookmarks
+ * @param {string} query
+ * @param {readonly Pick<SearchablePage, "url" | "pendingUrl">[]} representedOpenTabs
+ * @param {readonly string[] | null} [selectedFolderIds] null means every folder.
+ * @param {number} [limit]
+ * @returns {T[]}
+ */
 export function filterBookmarks(
   bookmarks,
   query,
@@ -438,78 +691,33 @@ export function filterBookmarks(
   ).slice(0, limit);
 }
 
-export function isSplitTab(tab, splitViewIdNone = -1) {
-  return (
-    tab?.splitViewId !== undefined &&
-    tab.splitViewId !== null &&
-    tab.splitViewId !== splitViewIdNone
+/**
+ * Groups `tabs` into blocks (see buildTabBlocks) and returns those where some
+ * member matches each query token, best first and then most recently
+ * accessed first; a blank query keeps every block.
+ * @template {BlockTab & SearchablePage} T
+ * @param {readonly T[]} tabs
+ * @param {string} query
+ * @param {number} [splitViewIdNone] the browser's "no split" ID.
+ * @returns {TabBlock<T>[]}
+ */
+export function filterTabBlocks(tabs, query, splitViewIdNone = -1) {
+  return rankByScore(
+    buildTabBlocks(tabs, splitViewIdNone),
+    query,
+    (block) => ({
+      title: block.members.map((tab) => tab.searchTitle || tab.title || "").join(" "),
+      url: block.members.map((tab) => tab.url || tab.pendingUrl || "").join(" ")
+    }),
+    (left, right) => right.lastAccessed - left.lastAccessed
   );
 }
 
-function compareTabs(left, right) {
-  return (left.index ?? 0) - (right.index ?? 0) || (left.id ?? 0) - (right.id ?? 0);
-}
-
-export function buildTabBlocks(tabs, splitViewIdNone = -1) {
-  const blocksByKey = new Map();
-
-  for (const tab of [...tabs].sort(compareTabs)) {
-    const split = isSplitTab(tab, splitViewIdNone);
-    const key = split
-      ? `split:${tab.windowId}:${tab.splitViewId}`
-      : `tab:${tab.id}`;
-    let block = blocksByKey.get(key);
-
-    if (!block) {
-      block = {
-        key,
-        type: split ? "split" : "single",
-        splitViewId: split ? tab.splitViewId : null,
-        windowId: tab.windowId,
-        members: []
-      };
-      blocksByKey.set(key, block);
-    }
-    block.members.push(tab);
-  }
-
-  return [...blocksByKey.values()].map((block) => {
-    block.members.sort(compareTabs);
-    const completeSplit = block.type === "split" && block.members.length > 1;
-    const representative =
-      block.members.find((tab) => tab.active) ||
-      [...block.members].sort((left, right) => (right.lastAccessed || 0) - (left.lastAccessed || 0))[0];
-    return {
-      ...block,
-      type: completeSplit ? "split" : "single",
-      splitViewId: completeSplit ? block.splitViewId : null,
-      representative,
-      active: block.members.some((tab) => tab.active),
-      lastAccessed: Math.max(...block.members.map((tab) => tab.lastAccessed || 0))
-    };
-  });
-}
-
-export function filterTabBlocks(tabs, query, splitViewIdNone = -1) {
-  const normalizedQuery = normalize(query);
-  const scored = buildTabBlocks(tabs, splitViewIdNone)
-    .map((block) => ({
-      block,
-      score: scoreTab({
-        title: block.members.map((tab) => tab.searchTitle || tab.title || "").join(" "),
-        url: block.members.map((tab) => tab.url || tab.pendingUrl || "").join(" ")
-      }, normalizedQuery)
-    }))
-    .filter(({ score }) => score !== null);
-
-  scored.sort((left, right) => {
-    if (normalizedQuery && right.score !== left.score) return right.score - left.score;
-    return right.block.lastAccessed - left.block.lastAccessed;
-  });
-
-  return scored.map(({ block }) => block);
-}
-
+/**
+ * Returns whether a closed or visited page is browser chrome (settings, New
+ * Tab, split placeholders) rather than content worth offering again.
+ * @param {SearchablePage | null | undefined} tab
+ */
 export function isIgnoredRecentlyClosedTab(tab) {
   const title = normalize(tab?.title || "")
     .replace(/[–—]/g, "-")
@@ -533,8 +741,14 @@ export function isIgnoredRecentlyClosedTab(tab) {
   return isSettingsPage || isNewTabPage || isNewSplitPage || isSettingsTitle || isPlaceholderTitle;
 }
 
+/**
+ * Converts a recently closed session to a result, or null when it has no ID
+ * or only placeholder tabs.
+ * @param {ClosedSession} session
+ * @returns {ClosedItem | null}
+ */
 export function sessionToItem(session) {
-  const sessionId = session?.tab?.sessionId || session?.window?.sessionId || session?.sessionId;
+  const sessionId = session.tab?.sessionId || session.window?.sessionId;
   if (!sessionId) return null;
 
   const tabs = (session.tab ? [session.tab] : (session.window?.tabs || []))
@@ -559,30 +773,42 @@ export function sessionToItem(session) {
   };
 }
 
+/**
+ * Returns up to `limit` history entries matching `query`, one per URL
+ * identity, skipping `excludedUrls` and browser-chrome pages; best match
+ * first, then most typed, most visited and most recent. None for a blank query.
+ * @param {readonly Pick<chrome.history.HistoryItem, "title" | "url" | "lastVisitTime" | "visitCount" | "typedCount">[]} historyItems
+ * @param {string} query
+ * @param {readonly string[]} [excludedUrls]
+ * @param {number} [limit]
+ * @returns {HistoryResult[]}
+ */
 export function filterHistory(historyItems, query, excludedUrls = [], limit = 50) {
   const normalizedQuery = normalize(query);
   if (!normalizedQuery) return [];
 
   const excluded = new Set((excludedUrls || []).map(bookmarkUrlKey).filter(Boolean));
   const seen = new Set();
-  const scored = (historyItems || [])
-    .filter((item) => {
-      const key = bookmarkUrlKey(item?.url || "");
-      if (!key || excluded.has(key) || seen.has(key) || isIgnoredRecentlyClosedTab(item)) return false;
-      seen.add(key);
-      return true;
-    })
-    .map((item) => ({
+  /** @type {{ item: HistoryResult, score: number }[]} */
+  const scored = [];
+  for (const historyItem of historyItems || []) {
+    const url = historyItem.url;
+    const key = bookmarkUrlKey(url || "");
+    if (!url || !key || excluded.has(key) || seen.has(key) || isIgnoredRecentlyClosedTab(historyItem)) continue;
+    seen.add(key);
+    const score = scoreTab(historyItem, normalizedQuery);
+    if (score === null) continue;
+    scored.push({
       item: {
-        title: cleanTabTitle(item) || item.url,
-        url: item.url,
-        lastVisitTime: item.lastVisitTime || 0,
-        visitCount: item.visitCount || 0,
-        typedCount: item.typedCount || 0
+        title: cleanTabTitle(historyItem) || url,
+        url,
+        lastVisitTime: historyItem.lastVisitTime || 0,
+        visitCount: historyItem.visitCount || 0,
+        typedCount: historyItem.typedCount || 0
       },
-      score: scoreTab(item, normalizedQuery)
-    }))
-    .filter(({ score }) => score !== null);
+      score
+    });
+  }
 
   scored.sort((left, right) =>
     right.score - left.score ||
@@ -593,25 +819,23 @@ export function filterHistory(historyItems, query, excludedUrls = [], limit = 50
   return scored.slice(0, limit).map(({ item }) => item);
 }
 
+/**
+ * Returns the recently closed sessions matching `query` in any of their tabs,
+ * best first and then most recently closed first; a blank query keeps all.
+ * @param {readonly ClosedSession[]} sessions
+ * @param {string} query
+ * @returns {ClosedItem[]}
+ */
 export function filterRecentlyClosed(sessions, query) {
-  const normalizedQuery = normalize(query);
-  const scored = sessions
-    .map(sessionToItem)
-    .filter(Boolean)
-    .map((item) => ({
-      item,
-      score: scoreTab({ title: item.searchableTitle, url: item.searchableUrl }, normalizedQuery)
-    }))
-    .filter(({ score }) => score !== null);
-
-  scored.sort((left, right) => {
-    if (normalizedQuery && right.score !== left.score) return right.score - left.score;
-    return right.item.lastModified - left.item.lastModified;
-  });
-
-  return scored.map(({ item }) => item);
+  return rankByScore(
+    sessions.map(sessionToItem).filter((item) => item !== null),
+    query,
+    (item) => ({ title: item.searchableTitle, url: item.searchableUrl }),
+    (left, right) => right.lastModified - left.lastModified
+  );
 }
 
+/** @param {string} value */
 function isLikelyHost(value) {
   const host = value.split(/[/?#]/, 1)[0];
   if (/^localhost(?::\d+)?$/i.test(host)) return true;
@@ -620,6 +844,12 @@ function isLikelyHost(value) {
   return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?::\d+)?$/i.test(host);
 }
 
+/**
+ * Interprets command-bar input as a URL to open or a search; null when blank.
+ * Only http(s), file, about, chrome and helium URLs are opened.
+ * @param {string} input
+ * @returns {ResolvedInput | null}
+ */
 export function resolveInput(input) {
   const value = input.trim();
   if (!value) return null;
@@ -649,6 +879,11 @@ export function resolveInput(input) {
   return { kind: "search", text: value };
 }
 
+/**
+ * Returns the hostname of the page (the scheme for host-less URLs), or the raw
+ * URL when it cannot be parsed.
+ * @param {Pick<SearchablePage, "url" | "pendingUrl">} tab
+ */
 export function hostnameFor(tab) {
   const value = tab.url || tab.pendingUrl || "";
   try {

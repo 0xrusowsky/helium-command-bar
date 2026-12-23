@@ -4,7 +4,7 @@
 
 1. Register the permanent publisher Google account in the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole).
 2. Enable two-step verification and complete the one-time developer registration payment.
-3. Ensure the directional split-navigation changes and release preparation are committed and pushed.
+3. Ensure the release changes are committed and pushed.
 4. Make `PRIVACY.md` publicly accessible at the URL used in `LISTING.md`.
 5. Capture the outstanding graphics in `ASSETS.md`.
 6. Run:
@@ -31,14 +31,13 @@ Every uploaded package must have a version greater than the currently published 
 
 1. Update `version` in both `manifest.json` and `package.json`.
 2. Update user-facing documentation and the privacy policy when behavior or data handling changes.
-3. Run `npm test`.
-4. Run `npm run package`.
-5. Upload the new ZIP to the existing store item and submit it for review.
-6. Tag the same commit in Git so the store package can be reproduced later.
+3. Run `npm run package`, which also runs the type check and tests.
+4. Upload the new ZIP to the existing store item and submit it for review.
+5. Tag the same commit in Git so the store package can be reproduced later.
 
 ## Package policy
 
-The release archive is built from an explicit runtime-file allowlist in `scripts/package.sh`. Tests, Git metadata, store documents, screenshots, repository integrations, and development files are intentionally excluded.
+The release archive is built from the runtime-file allowlist in `scripts/package.sh`: `manifest.json`, `src/`, and the PNG icons. Tests, Git metadata, store documents, screenshots, repository integrations, and development files are intentionally excluded.
 
 All executable JavaScript and CSS must remain inside the uploaded package. Do not introduce remotely hosted scripts, WebAssembly, `eval`, or downloaded executable logic.
 

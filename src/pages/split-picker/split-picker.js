@@ -1,20 +1,27 @@
-import { resolveInput } from "./search.js";
-import {
-  DEFAULT_COMMAND_BAR_COLOR,
-  applyCommandBarTheme
-} from "./theme.js";
+import { requireElement } from "../../shared/dom.js";
+import { hostnameFor, resolveInput } from "../../shared/search.js";
+import { getSettings, onSettingsChanged } from "../../shared/settings.js";
+import { applyCommandBarTheme } from "../../shared/theme.js";
 
-const queryInput = document.querySelector("#query");
-const actionsElement = document.querySelector("#actions");
-const sectionLabel = document.querySelector(".section-label");
-const closeButton = document.querySelector("#close");
-const errorElement = document.querySelector("#error");
+/** @typedef {import("../../shared/split-picker-protocol.js").SplitPickerMessage} SplitPickerMessage */
+/** @typedef {import("../../shared/split-picker-protocol.js").SplitPickerRow} SplitPickerRow */
+/** @typedef {import("../../shared/split-picker-protocol.js").SplitPickerQueryResponse} SplitPickerQueryResponse */
+/** @typedef {import("../../shared/split-picker-protocol.js").SplitPickerActionResponse} SplitPickerActionResponse */
+/** @typedef {{ title?: string, url?: string, pendingUrl?: string, favIconUrl?: string }} FaviconSource */
 
+const queryInput = requireElement("#query", HTMLInputElement);
+const actionsElement = requireElement("#actions", HTMLUListElement);
+const sectionLabel = requireElement(".section-label", HTMLElement);
+const closeButton = requireElement("#close", HTMLButtonElement);
+const errorElement = requireElement("#error", HTMLParagraphElement);
+
+/** @type {SplitPickerRow[]} */
 let rows = [];
 let selectedIndex = 0;
 let queryGeneration = 0;
 let busy = false;
 
+/** @param {string} pathData */
 function svgIcon(pathData) {
   const namespace = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(namespace, "svg");
@@ -26,16 +33,10 @@ function svgIcon(pathData) {
   return svg;
 }
 
-function hostnameFor(item) {
-  const value = item.url || item.pendingUrl || "";
-  try {
-    const url = new URL(value);
-    return url.hostname || url.protocol.replace(":", "");
-  } catch {
-    return value;
-  }
-}
-
+/**
+ * @param {FaviconSource} item
+ * @param {boolean} [closed]
+ */
 function createFavicon(item, closed = false) {
   const box = document.createElement("span");
   box.className = `favicon-box${closed ? " closed" : ""}`;
@@ -55,6 +56,10 @@ function createFavicon(item, closed = false) {
   return box;
 }
 
+/**
+ * @param {number} index Wraps around the row count.
+ * @param {{ scroll?: boolean }} [options]
+ */
 function setSelected(index, { scroll = true } = {}) {
   if (!rows.length) return;
   selectedIndex = (index + rows.length) % rows.length;
@@ -68,6 +73,10 @@ function setSelected(index, { scroll = true } = {}) {
   if (scroll) selected?.scrollIntoView({ block: "nearest" });
 }
 
+/**
+ * @param {SplitPickerRow} row
+ * @param {number} index
+ */
 function createActionRow(row, index) {
   const element = document.createElement("li");
   element.className = `action-row ${row.kind}`;
@@ -129,34 +138,41 @@ function render() {
   setSelected(selectedIndex, { scroll: false });
 }
 
+/** @param {{ resetSelection?: boolean }} [options] */
 async function loadRows({ resetSelection = false } = {}) {
   const generation = ++queryGeneration;
   try {
-    const response = await chrome.runtime.sendMessage({
-      type: "split-picker:query",
-      query: queryInput.value
-    });
+    /** @type {SplitPickerMessage} */
+    const message = { type: "split-picker:query", query: queryInput.value };
+    /** @type {SplitPickerQueryResponse | undefined} */
+    const response = await chrome.runtime.sendMessage(message);
     if (generation !== queryGeneration || !response) return;
     rows = response.rows;
     sectionLabel.textContent = response.label;
     if (resetSelection) selectedIndex = 0;
     render();
   } catch (error) {
-    errorElement.textContent = error.message || "Could not load tabs.";
+    errorElement.textContent = (error instanceof Error && error.message) || "Could not load tabs.";
     errorElement.hidden = false;
   }
 }
 
+/**
+ * Sends an action to the service worker unless one is already pending; on success the
+ * picker tab navigates away or closes, so the page stays busy afterwards.
+ * @param {Exclude<SplitPickerMessage, { type: "split-picker:query" }>} message
+ */
 async function send(message) {
   if (busy) return;
   busy = true;
   errorElement.hidden = true;
   try {
+    /** @type {SplitPickerActionResponse | undefined} */
     const response = await chrome.runtime.sendMessage(message);
     if (!response?.ok) throw new Error("The browser did not complete the action.");
   } catch (error) {
     busy = false;
-    errorElement.textContent = error.message || "Could not complete the action.";
+    errorElement.textContent = (error instanceof Error && error.message) || "Could not complete the action.";
     errorElement.hidden = false;
     queryInput.focus();
   }
@@ -167,6 +183,7 @@ async function openInput() {
   await send({ type: "split-picker:open-input", input: queryInput.value });
 }
 
+/** @param {number} [index] */
 async function activate(index = selectedIndex) {
   const row = rows[index];
   if (!row) return;
@@ -198,15 +215,11 @@ queryInput.addEventListener("keydown", async (event) => {
   }
 });
 closeButton.addEventListener("click", () => send({ type: "split-picker:close" }));
-chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "sync" && changes.commandBarColor) {
-    applyCommandBarTheme(document, changes.commandBarColor.newValue);
-  }
+onSettingsChanged(({ commandBarColor }) => {
+  if (commandBarColor !== undefined) applyCommandBarTheme(document, commandBarColor);
 });
 
-const themeSettings = await chrome.storage.sync.get({
-  commandBarColor: DEFAULT_COMMAND_BAR_COLOR
-});
-applyCommandBarTheme(document, themeSettings.commandBarColor);
+const { commandBarColor } = await getSettings(["commandBarColor"]);
+applyCommandBarTheme(document, commandBarColor);
 await loadRows();
 queryInput.focus();

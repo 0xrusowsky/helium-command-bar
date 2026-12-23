@@ -20,7 +20,7 @@
     "<all_urls>"
   ],
   "background": {
-    "service_worker": "background.js",
+    "service_worker": "src/background/index.js",
     "type": "module"
   },
   "action": {
@@ -33,7 +33,7 @@
     }
   },
   "options_ui": {
-    "page": "options.html",
+    "page": "src/pages/options/options.html",
     "open_in_tab": true
   },
   "web_accessible_resources": [

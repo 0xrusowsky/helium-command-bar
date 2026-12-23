@@ -1,5 +1,11 @@
 import { normalizeThemeColor } from "./theme.js";
 
+/** @typedef {[red: number, green: number, blue: number]} ColorChannels */
+
+/**
+ * @param {unknown} value
+ * @returns {ColorChannels}
+ */
 function colorChannels(value) {
   const color = normalizeThemeColor(value);
   return [
@@ -9,6 +15,13 @@ function colorChannels(value) {
   ];
 }
 
+/**
+ * Moves `value` toward `target` by `amount` (0 keeps `value`, 1 yields `target`).
+ * @param {unknown} value
+ * @param {ColorChannels} target
+ * @param {number} amount
+ * @returns {string} A `#rrggbb` color.
+ */
 function mixColor(value, target, amount) {
   const source = colorChannels(value);
   const mixed = source.map((channel, index) =>
@@ -17,6 +30,11 @@ function mixColor(value, target, amount) {
   return `#${mixed.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
+/**
+ * Builds the extension icon as SVG markup, tinted with the accent color.
+ * @param {unknown} value Accent color, normalized with `normalizeThemeColor`.
+ * @returns {string}
+ */
 export function extensionIconSvg(value) {
   const color = normalizeThemeColor(value);
   const light = mixColor(color, [255, 255, 255], 0.16);
@@ -35,10 +53,23 @@ export function extensionIconSvg(value) {
 </svg>`;
 }
 
+/**
+ * Returns {@link extensionIconSvg} as a `data:` URL usable as an image source.
+ * @param {unknown} value Accent color, normalized with `normalizeThemeColor`.
+ * @returns {string}
+ */
 export function extensionIconDataUrl(value) {
   return `data:image/svg+xml,${encodeURIComponent(extensionIconSvg(value))}`;
 }
 
+/**
+ * @param {OffscreenCanvasRenderingContext2D} context
+ * @param {number} x
+ * @param {number} y
+ * @param {number} width
+ * @param {number} height
+ * @param {number} radius
+ */
 function roundedRectangle(context, x, y, width, height, radius) {
   context.beginPath();
   context.moveTo(x + radius, y);
@@ -49,10 +80,18 @@ function roundedRectangle(context, x, y, width, height, radius) {
   context.closePath();
 }
 
+/**
+ * Rasterizes the extension icon at `size`×`size` pixels, matching {@link extensionIconSvg}.
+ * @param {unknown} value Accent color, normalized with `normalizeThemeColor`.
+ * @param {number} size
+ * @returns {ImageData}
+ * @throws {Error} If the environment provides no 2D canvas context.
+ */
 export function createExtensionIconImageData(value, size) {
   const color = normalizeThemeColor(value);
   const canvas = new OffscreenCanvas(size, size);
   const context = canvas.getContext("2d");
+  if (!context) throw new Error("2D canvas context unavailable");
   const scale = size / 128;
   const gradient = context.createLinearGradient(20 * scale, 8 * scale, 108 * scale, 120 * scale);
   gradient.addColorStop(0, mixColor(color, [255, 255, 255], 0.16));

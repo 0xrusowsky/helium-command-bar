@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { compareVersions } from "../update.js";
+import { compareVersions } from "../src/shared/update.js";
 
 test("compares extension versions numerically", () => {
   assert.equal(compareVersions("0.24.0", "0.23.9"), 1);
