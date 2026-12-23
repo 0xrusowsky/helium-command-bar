@@ -508,6 +508,19 @@ chrome.commands.onCommand.addListener(async (command) => {
   if (command !== "open-command-bar") return;
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    // Extension shortcuts also fire while the address bar or another browser
+    // control has keyboard focus; that control already handles the input, so
+    // only open when the page itself is focused.
+    if (tab && hasTabId(tab)) {
+      const [focusCheck] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => document.hasFocus()
+      }).catch(() => {
+        // Protected pages reject injection; openCommandBar falls back to the popup there.
+        return [];
+      });
+      if (focusCheck?.result === false) return;
+    }
     await openCommandBar(tab);
   } catch (error) {
     console.error(`Could not handle command ${command}`, error);
